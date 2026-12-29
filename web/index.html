@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Eink display</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#e9e8e5, #121213);
+  --case: light-dark(#f8f7f5, #252527);
+  --field: light-dark(#dcdad5, #29292c);
+  --raised: light-dark(#ffffff, #47474b);
+  --line: light-dark(#cfccc6, #3a3a3e);
+  --control: light-dark(#7d7a74, #85837e);
+  --text: light-dark(#1f1e1c, #f1f0ee);
+  --text-2: light-dark(#5c5a55, #a3a19c);
+  --danger: light-dark(#a3271c, #f0948b);
+  --paper: #ebebe7;
+  --ink: #1c1c1c;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100dvh; padding: clamp(1rem, 4vw, 3rem);
+  display: grid; grid-template-columns: minmax(0, 561px) minmax(0, 20rem); gap: clamp(1.5rem, 4vw, 3.5rem);
+  justify-content: center; align-content: center; align-items: center;
+  background: var(--bg); color: var(--text);
+  font: 400 1rem/1.45 "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
+}
+:focus-visible, .button:has(:focus-visible), .seg label:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: 2px; }
+
+/* el marco impreso, con sus medidas: 118.8 x 97.6 mm y ventana de 84.8 x 63.6 */
+.case {
+  position: relative; aspect-ratio: 118.8 / 97.6; display: grid; place-items: center;
+  background: var(--case); border: 1px solid var(--line); border-radius: 4.2% / 5.1%;
+  box-shadow: 0 1px 2px rgb(40 36 28 / .08), 0 14px 36px rgb(40 36 28 / .13);
+}
+.screen { position: relative; width: min(400px, 72%); aspect-ratio: 4 / 3; background: var(--paper); color: var(--ink); }
+canvas { display: block; width: 100%; height: 100%; }
+canvas.pan { cursor: grab; touch-action: none; }
+canvas.pan:active { cursor: grabbing; }
+canvas:focus-visible { outline-color: var(--text); outline-offset: 4px; }
+.empty { position: absolute; inset: 0; display: grid; place-content: center; padding: 1rem; text-align: center; cursor: pointer; }
+.empty b { font-size: 1.25rem; font-weight: 600; }
+.over .screen { outline: 3px solid var(--text); outline-offset: 4px; }
+
+h1 { margin: 0 0 1.5rem; font-size: 1.5rem; font-weight: 600; line-height: 1.2; }
+form { display: grid; gap: 1.25rem; }
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+fieldset:disabled { opacity: .5; }
+.options { display: grid; gap: 1.25rem; }
+legend, .lab { display: block; padding: 0; margin: 0 0 .375rem; font-size: .875rem; color: var(--text-2); }
+.seg > div { display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 10px; background: var(--field); }
+.seg label { position: relative; display: grid; place-items: center; min-height: 2.5rem; border: 1px solid transparent; border-radius: 7px; cursor: pointer; }
+.seg input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.seg label:has(:checked) { background: var(--raised); border-color: var(--control); font-weight: 600; }
+input[type=range] { display: block; width: 100%; height: 1.75rem; margin: 0; accent-color: var(--text); }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.check { display: flex; align-items: center; gap: .625rem; min-height: 2.75rem; cursor: pointer; }
+.check input { width: 1.125rem; height: 1.125rem; margin: 0; accent-color: var(--text); }
+.button {
+  position: relative; display: inline-grid; place-items: center; min-height: 2.75rem; padding: .5rem 1rem;
+  font: inherit; color: var(--text); background: transparent; border: 1px solid var(--control); border-radius: 10px; cursor: pointer;
+}
+.button:hover { background: var(--field); }
+.button input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font-size: 0; }
+.primary { width: 100%; min-height: 3rem; background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 600; }
+.primary:hover { background: var(--text); opacity: .88; }
+.primary:disabled { opacity: .5; cursor: default; }
+#status { min-height: 2.9em; margin: 0; font-size: .9375rem; color: var(--text-2); }
+#status.error { color: var(--danger); }
+[hidden] { display: none !important; }
+@media (width < 52rem) {
+  body { grid-template-columns: minmax(0, 561px); align-content: start; }
+}
+</style>
+</head>
+<body>
+<div class="case" id="case">
+  <div class="screen">
+    <canvas id="view" width="400" height="300" role="img" aria-label="Vista previa de la pantalla"></canvas>
+    <label class="empty" id="empty" for="file"><b>Elegí una imagen</b><span>o soltala o pegala acá</span></label>
+  </div>
+</div>
+
+<main>
+  <h1>Eink display</h1>
+  <form id="form">
+    <div><label class="button"><span id="pick">Elegir imagen</span><input type="file" id="file" accept="image/*"></label></div>
+    <fieldset id="options" disabled>
+      <div class="options">
+        <fieldset class="seg"><legend>Tamaño</legend><div>
+          <label><input type="radio" name="fit" value="cover" checked>Llenar</label>
+          <label><input type="radio" name="fit" value="contain">Entera</label>
+        </div></fieldset>
+        <fieldset class="seg"><legend>Tipo de imagen</legend><div>
+          <label><input type="radio" name="mode" value="photo" checked>Foto</label>
+          <label><input type="radio" name="mode" value="text">Texto</label>
+        </div></fieldset>
+        <div><label class="lab" for="light">Brillo</label><input type="range" id="light" name="light" min="-100" max="100" value="0"></div>
+        <div><label class="lab" for="contrast">Contraste</label><input type="range" id="contrast" name="contrast" min="-100" max="100" value="0"></div>
+        <div class="row">
+          <label class="check"><input type="checkbox" name="invert">Invertir colores</label>
+          <button type="button" class="button" id="rotate">Girar</button>
+        </div>
+        <button class="button primary" id="send">Enviar a la pantalla</button>
+      </div>
+    </fieldset>
+    <p id="status" role="status"></p>
+  </form>
+</main>
+
+<script>
+const W = 400, H = 300, INK = 28, PAPER = [235, 235, 231];
+const $ = id => document.getElementById(id);
+const view = $("view"), out = view.getContext("2d"), form = $("form");
+const work = Object.assign(document.createElement("canvas"), { width: W, height: H }).getContext("2d", { willReadFrequently: true });
+const bits = new Uint8Array(W / 8 * H);           // 1 = blanco, el bit mas alto a la izquierda
+let img = null, turns = 0, pos = { x: .5, y: .5 }, slack = { x: 0, y: 0 };
+
+function say(text, error) { $("status").textContent = text; $("status").classList.toggle("error", !!error); }
+
+function render() {
+  if (!img) return;
+  const f = new FormData(form), cover = f.get("fit") === "cover";
+  const side = turns % 2, iw = side ? img.naturalHeight : img.naturalWidth, ih = side ? img.naturalWidth : img.naturalHeight;
+  const s = Math[cover ? "max" : "min"](W / iw, H / ih), w = iw * s, h = ih * s;
+  slack = { x: cover ? w - W : 0, y: cover ? h - H : 0 };
+  view.classList.toggle("pan", slack.x > 1 || slack.y > 1);
+  work.setTransform(1, 0, 0, 1, 0, 0);
+  work.fillStyle = "#fff"; work.fillRect(0, 0, W, H);
+  work.imageSmoothingQuality = "high";
+  work.translate((W - w) * (cover ? pos.x : .5) + w / 2, (H - h) * (cover ? pos.y : .5) + h / 2);
+  work.rotate(turns * Math.PI / 2);
+  const dw = img.naturalWidth * s, dh = img.naturalHeight * s;
+  work.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+
+  const px = work.getImageData(0, 0, W, H), d = px.data, g = new Float32Array(W * H);
+  const light = +f.get("light"), c = +f.get("contrast") / 100, k = c < 0 ? 1 + c : 1 + 3 * c, inv = f.has("invert");
+  for (let i = 0; i < g.length; i++) {
+    const v = (.299 * d[4 * i] + .587 * d[4 * i + 1] + .114 * d[4 * i + 2] - 128) * k + 128 + light;
+    g[i] = Math.min(255, Math.max(0, inv ? 255 - v : v));
+  }
+  // Floyd-Steinberg, alternando el sentido de cada fila; "Texto" corta en el medio y no reparte el error
+  const spread = f.get("mode") === "photo";
+  bits.fill(0);
+  for (let y = 0; y < H; y++) {
+    const dir = y % 2 ? -1 : 1;
+    for (let n = 0, x = dir > 0 ? 0 : W - 1; n < W; n++, x += dir) {
+      const i = y * W + x, white = g[i] >= 128;
+      if (white) bits[i >> 3] |= 128 >> (i & 7);
+      for (let j = 0; j < 3; j++) d[4 * i + j] = white ? PAPER[j] : INK;
+      if (!spread) continue;
+      const e = (g[i] - (white ? 255 : 0)) / 16, ahead = n < W - 1, behind = n > 0;
+      if (ahead) g[i + dir] += e * 7;
+      if (y < H - 1) {
+        if (behind) g[i + W - dir] += e * 3;
+        g[i + W] += e * 5;
+        if (ahead) g[i + W + dir] += e;
+      }
+    }
+  }
+  out.putImageData(px, 0, 0);
+}
+let queued = false;
+function update() {
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(() => { queued = false; render(); });
+}
+
+async function load(file) {
+  if (!file) return;
+  const next = new Image(), url = URL.createObjectURL(file);
+  next.src = url;
+  try { await next.decode(); if (!next.naturalWidth) throw 0; }
+  catch { say("No se pudo abrir ese archivo. Probá con un JPG o PNG.", true); return; }
+  finally { URL.revokeObjectURL(url); }
+  img = next; turns = 0; pos = { x: .5, y: .5 };
+  $("empty").hidden = true; $("options").disabled = false; $("pick").textContent = "Cambiar imagen";
+  view.tabIndex = 0;
+  update();
+  say("En “Llenar”, arrastrá la imagen para elegir qué parte se ve.");
+}
+
+$("file").addEventListener("change", e => { load(e.target.files[0]); e.target.value = ""; });
+addEventListener("paste", e => load([...e.clipboardData.files].find(f => f.type.startsWith("image/"))));
+addEventListener("dragover", e => { e.preventDefault(); $("case").classList.add("over"); });
+addEventListener("dragleave", e => { if (!e.relatedTarget) $("case").classList.remove("over"); });
+addEventListener("drop", e => { e.preventDefault(); $("case").classList.remove("over"); load(e.dataTransfer.files[0]); });
+form.addEventListener("input", update);
+$("rotate").addEventListener("click", () => { turns = (turns + 1) % 4; pos = { x: .5, y: .5 }; update(); });
+
+function pan(dx, dy) {
+  if (slack.x > 1) pos.x = Math.min(1, Math.max(0, pos.x - dx / slack.x));
+  if (slack.y > 1) pos.y = Math.min(1, Math.max(0, pos.y - dy / slack.y));
+  update();
+}
+let last = null;
+view.addEventListener("pointerdown", e => { view.setPointerCapture(e.pointerId); last = e; });
+view.addEventListener("pointermove", e => {
+  if (!last) return;
+  const k = W / view.clientWidth;
+  pan((e.clientX - last.clientX) * k, (e.clientY - last.clientY) * k);
+  last = e;
+});
+for (const t of ["pointerup", "pointercancel"]) view.addEventListener(t, () => { last = null; });
+view.addEventListener("keydown", e => {
+  const m = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }[e.key];
+  if (m && img) { e.preventDefault(); pan(...m); }
+});
+
+let sending = false;
+form.addEventListener("submit", async e => {
+  e.preventDefault();
+  if (!img || sending) return;
+  render();
+  const body = new FormData();
+  body.append("image", new Blob([bits]), "image.bin");
+  sending = $("send").disabled = true;
+  say("Enviando. La pantalla parpadea unos segundos…");
+  try {
+    const r = await fetch("/image", { method: "POST", body, signal: AbortSignal.timeout(40000) });
+    if (!r.ok) throw 0;
+    say("Listo, ya está en la pantalla.");
+  } catch {
+    say("No se pudo enviar. Fijate que la pantalla esté enchufada y en la misma red WiFi.", true);
+  } finally {
+    sending = $("send").disabled = false;
+  }
+});
+</script>
+</body>
+</html>
