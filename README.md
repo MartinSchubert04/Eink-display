@@ -12,16 +12,22 @@ Web server en un ESP32-C3 SuperMini para mandar imágenes a una pantalla e-paper
 
 ## Pinout
 
-| Pantalla | Cable | ESP32-C3 |
-|---|---|---|
-| VCC | rojo | 3V3 |
-| GND | negro | GND |
-| DIN | azul | GPIO6 |
-| CLK | amarillo | GPIO4 |
-| CS | naranja | GPIO7 |
-| DC | verde | GPIO5 |
-| RST | blanco | GPIO10 |
-| BUSY | violeta | GPIO3 |
+| Pantalla | ESP32-C3 |
+|---|---|
+| VCC | 3V3 |
+| GND | GND |
+| DIN | GPIO6 |
+| CLK | GPIO4 |
+| CS | GPIO7 |
+| DC | GPIO5 |
+| RST | GPIO10 |
+| BUSY | GPIO3 |
+
+![Pines de la pantalla, vista de atrás](docs/pines-pantalla.jpg)
+
+![Pines del ESP32-C3 SuperMini, vista de frente](docs/pines-c3.png)
+
+Imágenes: [Waveshare](https://www.waveshare.com/4.2inch-e-paper-module.htm) y [ESPBoards](https://www.espboards.dev/esp32/esp32-c3-super-mini/).
 
 ## Caja
 
