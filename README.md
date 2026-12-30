@@ -6,9 +6,9 @@ Web server en un ESP32-C3 SuperMini para mandar imágenes a una pantalla e-paper
 
 ## Uso
 
-1. `pio run -t upload` (si el módulo es V1: `pio run -e v1 -t upload`).
-2. Conectate a la red `Eink-display` y elegí tu WiFi.
-3. Entrá a http://eink.local, elegí una imagen y enviala.
+1. Copiá `include/config.example.h` como `include/config.h` y poné tu red y clave.
+2. `pio run -t upload` (si el módulo es V1: `pio run -e v1 -t upload`).
+3. Entrá a http://eink.local (o a la IP que muestra la pantalla), elegí una imagen y enviala.
 
 ## Pinout
 

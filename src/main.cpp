@@ -3,13 +3,18 @@
 #include <Fonts/FreeSans12pt7b.h>
 #include <Fonts/FreeSansBold18pt7b.h>
 #include <GxEPD2_BW.h>
+#include <Preferences.h>
 #include <SPI.h>
 #include <WebServer.h>
-#include <WiFiManager.h>
+#include <WiFi.h>
+
+#if !__has_include("config.h")
+#error "Falta include/config.h: copia config.example.h y pone tu red"
+#endif
+#include "config.h"
 
 // GPIO5 es el MISO por defecto del C3; aca es DC, asi que el SPI va sin MISO.
 constexpr int PIN_BUSY = 3, PIN_CLK = 4, PIN_DC = 5, PIN_DIN = 6, PIN_CS = 7, PIN_RST = 10;
-constexpr char NAME[] = "Eink-display";
 constexpr char HOST[] = "eink";
 
 GxEPD2_BW<PANEL, PANEL::HEIGHT> display(PANEL(PIN_CS, PIN_DC, PIN_RST, PIN_BUSY));
@@ -69,30 +74,40 @@ void onImage() {
   server.send(200, "text/plain", "ok");
 }
 
+bool tryWiFi() {
+  WiFi.disconnect();
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  for (const uint32_t start = millis(); millis() - start < 20000; delay(100)) {
+    if (WiFi.status() == WL_CONNECTED) return true;
+  }
+  return false;
+}
+
 void connectWiFi() {
   // La antena del SuperMini anda mal a potencia maxima.
-  WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t) {
-    if (event == ARDUINO_EVENT_WIFI_STA_START || event == ARDUINO_EVENT_WIFI_AP_START) WiFi.setTxPower(WIFI_POWER_8_5dBm);
-  });
-  WiFi.mode(WIFI_STA);
+  WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t) { WiFi.setTxPower(WIFI_POWER_8_5dBm); }, ARDUINO_EVENT_WIFI_STA_START);
+  WiFi.persistent(false);
   WiFi.setHostname(HOST);
+  WiFi.mode(WIFI_STA);
 
-  WiFiManager wm;
-  // Con una red ya guardada no se pisa la imagen: puede ser un corte de luz y el router tarda.
-  const bool firstTime = !wm.getWiFiIsSaved();
-  wm.setConnectTimeout(20);
-  if (firstTime) {
-    wm.setAPCallback([](WiFiManager *) { showMessage("Configurar WiFi", String("Red: ") + NAME, "Web: http://192.168.4.1"); });
-  } else {
-    wm.setConfigPortalTimeout(180);
+  // Los avisos salen solo con una red nueva; despues no se pisa la imagen.
+  Preferences prefs;
+  prefs.begin("eink");
+  const bool newNetwork = prefs.getString("ssid") != WIFI_SSID;
+
+  if (!tryWiFi()) {
+    if (newNetwork) showMessage("Sin WiFi", "No me pude conectar a", WIFI_SSID);
+    while (!tryWiFi()) {}
   }
-  if (!wm.autoConnect(NAME)) ESP.restart();
 
   MDNS.begin(HOST);
   MDNS.addService("http", "tcp", 80);
   const String ip = "http://" + WiFi.localIP().toString();
   Serial.println(ip);
-  if (firstTime) showMessage("Conectado", String("http://") + HOST + ".local", ip);
+  if (newNetwork) {
+    showMessage("Conectado", String("http://") + HOST + ".local", ip);
+    prefs.putString("ssid", WIFI_SSID);
+  }
 }
 
 void setup() {
@@ -108,6 +123,7 @@ void setup() {
 }
 
 void loop() {
+  if (WiFi.status() != WL_CONNECTED) tryWiFi();
   server.handleClient();
   delay(2);
 }
