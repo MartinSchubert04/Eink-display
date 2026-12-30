@@ -67,11 +67,32 @@ input[type=range] { display: block; width: 100%; height: 1.75rem; margin: 0; acc
 .button:hover { background: var(--field); }
 .button input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font-size: 0; }
 .primary { width: 100%; min-height: 3rem; background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 600; }
+.wide { width: 100%; margin-top: .75rem; }
 .primary:hover { background: var(--text); opacity: .88; }
-.primary:disabled { opacity: .5; cursor: default; }
+.button:disabled { opacity: .5; cursor: default; }
 #status { min-height: 2.9em; margin: 0; font-size: .9375rem; color: var(--text-2); }
 #status.error { color: var(--danger); }
 [hidden] { display: none !important; }
+
+.gallery { grid-column: 1 / -1; min-width: 0; padding-top: clamp(1.5rem, 3vw, 2.5rem); border-top: 1px solid var(--line); }
+h2 { margin: 0 0 1.25rem; font-size: 1.25rem; font-weight: 600; line-height: 1.2; }
+.schedule { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem 1rem; }
+.field { font: inherit; color: var(--text); background: var(--case); border: 1px solid var(--control); border-radius: 10px; min-height: 2.75rem; padding: .5rem .75rem; }
+#cron { width: 12rem; font-family: ui-monospace, Consolas, monospace; }
+#cron[aria-invalid=true] { border-color: var(--danger); }
+.inline { display: flex; align-items: end; gap: .5rem; }
+.note { margin: .75rem 0 0; font-size: .9375rem; color: var(--text-2); }
+.note.error { color: var(--danger); }
+.link { font: inherit; color: var(--text); background: none; border: 0; padding: .25rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+#images { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); gap: 1.5rem 1.25rem; margin: 1.5rem 0 0; padding: 0; list-style: none; }
+#images canvas { height: auto; aspect-ratio: 4 / 3; background: var(--paper); outline: 1px solid var(--line); }
+#images .shown canvas { outline: 3px solid var(--text); outline-offset: 3px; }
+#images .row { gap: .5rem; margin-top: .75rem; }
+#images .button { padding-inline: .75rem; font-size: .9375rem; }
+#images .remove { border-color: transparent; }
+#images .shown .show { border-color: transparent; background: transparent; padding-inline: 0; font-weight: 600; cursor: default; }
+[aria-disabled=true] { opacity: .5; cursor: default; }
+#images .shown .show[aria-disabled=true] { opacity: 1; }
 @media (width < 52rem) {
   body { grid-template-columns: minmax(0, 561px); align-content: start; }
 }
@@ -109,12 +130,40 @@ input[type=range] { display: block; width: 100%; height: 1.75rem; margin: 0; acc
           <label class="check"><input type="checkbox" name="invert">Invertir colores</label>
           <button type="button" class="button" id="rotate">Girar</button>
         </div>
-        <button class="button primary" id="send">Enviar a la pantalla</button>
+        <div>
+          <button class="button primary" id="send">Enviar a la pantalla</button>
+          <button type="button" class="button wide" id="save">Guardar en la lista</button>
+        </div>
       </div>
     </fieldset>
     <p id="status" role="status"></p>
   </form>
 </main>
+
+<section class="gallery" aria-labelledby="listTitle">
+  <h2 id="listTitle">Lista</h2>
+  <form class="schedule" id="schedule">
+    <div><label class="lab" for="every">Cambiar de imagen</label>
+      <select class="field" id="every">
+        <option value="">Nunca</option>
+        <option value="*/30 * * * *">Cada 30 minutos</option>
+        <option value="0 * * * *">Cada hora</option>
+        <option value="0 */3 * * *">Cada 3 horas</option>
+        <option value="0 */6 * * *">Cada 6 horas</option>
+        <option value="day">Una vez por día</option>
+        <option value="custom">Cron propio</option>
+      </select>
+    </div>
+    <div id="dayField" hidden><label class="lab" for="hour">A las</label><input class="field" type="time" id="hour" value="08:00" required></div>
+    <div id="cronField" hidden><label class="lab" for="cron">Minuto, hora, día, mes, día de semana</label>
+      <div class="inline"><input class="field" id="cron" placeholder="0 9-21 * * 1-5" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="next"><button class="button">Guardar cron</button></div>
+    </div>
+  </form>
+  <p class="note" id="next" role="status"></p>
+  <ul id="images"></ul>
+  <p class="note" id="none" hidden>Todavía no hay imágenes. Elegí una arriba y tocá “Guardar en la lista”.</p>
+  <p class="note" id="listStatus" role="status"></p>
+</section>
 
 <script>
 const W = 400, H = 300;
@@ -243,24 +292,193 @@ view.addEventListener("keydown", e => {
   if (m && img) { e.preventDefault(); pan(...m); }
 });
 
-let sending = false;
-form.addEventListener("submit", async e => {
-  e.preventDefault();
-  if (!img || sending) return;
-  render();
+async function api(path, options) {
+  let r;
+  try { r = await fetch(path, { signal: AbortSignal.timeout(30000), ...options }); }
+  catch { throw new Error("No se pudo conectar. Fijate que la pantalla esté enchufada y en la misma red WiFi."); }
+  if (!r.ok) throw new Error(await r.text());
+  return r;
+}
+const post = (path, body) => api(path, { method: "POST", body });
+function upload(path, data) {
   const body = new FormData();
-  body.append("image", new Blob([bits]), "image.bin");
-  sending = $("send").disabled = true;
-  say("Enviando. La pantalla parpadea y tarda unos 20 segundos…");
+  body.append("image", new Blob([data]), "image.bin");
+  return post(path, body);
+}
+
+const WAIT = "Dibujando. La pantalla parpadea y tarda unos 20 segundos…";
+let state = null, timer = 0, report = null;   // report: donde avisar cuando termine lo que se mando a dibujar
+async function sync() {
+  clearTimeout(timer);
   try {
-    const r = await fetch("/image", { method: "POST", body, signal: AbortSignal.timeout(60000) });
-    say(r.ok ? "Listo, ya está en la pantalla." : "Llegó la imagen, pero la pantalla no respondió. Revisá los cables.", !r.ok);
-  } catch {
-    say("No se pudo enviar. Fijate que la pantalla esté enchufada y en la misma red WiFi.", true);
-  } finally {
-    sending = $("send").disabled = false;
-  }
+    state = await (await api("/state")).json();
+    showState();
+  } catch (e) { if (!state) sayList(e.message, true); }
+  timer = document.hidden ? 0 : setTimeout(sync, state?.drawing ? 1500 : 20000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) sync(); });
+
+async function toScreen(send, tell) {
+  if (state?.drawing) return tell("La pantalla todavía está dibujando. Esperá a que termine.", true);
+  tell("Enviando…");
+  try {
+    await send();
+    report = tell; tell(WAIT);
+  } catch (e) { tell(e.message, true); }
+  await sync();
+}
+
+let busy = false;
+async function withButtons(action) {
+  if (!img || busy) return;
+  busy = $("send").disabled = $("save").disabled = true;
+  render();
+  try { await action(bits.slice()); }
+  finally { busy = $("send").disabled = $("save").disabled = false; }
+}
+form.addEventListener("submit", e => {
+  e.preventDefault();
+  withButtons(data => toScreen(() => upload("/show", data), say));
 });
+$("save").addEventListener("click", () => withButtons(async data => {
+  say("Guardando…");
+  try {
+    const id = +await (await upload("/images", data)).text();
+    thumbs.set(id, data);
+    say("Guardada en la lista.");
+  } catch (e) { say(e.message, true); }
+  await sync();
+}));
+
+// --- lista
+const thumbs = new Map();   // id -> bytes, tal como los usa el panel
+let queue = Promise.resolve();
+function sayList(text, error) { $("listStatus").textContent = text; $("listStatus").classList.toggle("error", !!error); }
+
+// a la mitad y promediando de a 4 puntos: achicar el tramado de otra forma le agrega ruido
+function paint(canvas, data) {
+  const w = W / 2, c = canvas.getContext("2d"), px = c.createImageData(w, H / 2), sum = new Uint16Array(px.data.length);
+  for (let i = 0; i < W * H; i++) {
+    const ink = SHOWN[data[i >> 2] >> (6 - (i & 3) * 2) & 3], o = 4 * ((Math.floor(i / W) >> 1) * w + (i % W >> 1));
+    sum[o] += ink[0]; sum[o + 1] += ink[1]; sum[o + 2] += ink[2]; sum[o + 3] += 255;
+  }
+  sum.forEach((v, i) => { px.data[i] = v / 4; });
+  c.putImageData(px, 0, 0);
+}
+
+function card(id) {
+  const li = document.createElement("li");
+  li.dataset.id = id;
+  li.innerHTML = `<canvas width="${W / 2}" height="${H / 2}" role="img"></canvas><div class="row"><button type="button" class="button show"></button><button type="button" class="button remove">Quitar</button></div>`;
+  li.querySelector(".show").addEventListener("click", () => {
+    if (state.shown !== id) toScreen(() => post(`/images/show?id=${id}`), sayList);
+  });
+  li.querySelector(".remove").addEventListener("click", () => remove(id));
+  // de a una: el ESP atiende un pedido por vez
+  queue = queue.then(async () => {
+    if (!li.isConnected) return;
+    if (!thumbs.has(id)) thumbs.set(id, new Uint8Array(await (await api(`/images/data?id=${id}`)).arrayBuffer()));
+    paint(li.firstChild, thumbs.get(id));
+  }).catch(() => {});
+  return li;
+}
+
+async function remove(id) {
+  const li = $("images").querySelector(`[data-id="${id}"]`), near = li.nextElementSibling || li.previousElementSibling;
+  try { await post(`/images/remove?id=${id}`); }
+  catch (e) { sayList(e.message, true); return sync(); }
+  await sync();
+  (near?.querySelector(".remove") || $("every")).focus();
+  sayList("Imagen quitada. ");
+  const data = thumbs.get(id);
+  if (!data) return;
+  const undo = Object.assign(document.createElement("button"), { type: "button", className: "link", textContent: "Deshacer" });
+  undo.addEventListener("click", async () => {
+    sayList("Guardando…");
+    try { await upload(`/images?id=${id}`, data); sayList("La imagen volvió a la lista."); }
+    catch (e) { sayList(e.message, true); }
+    await sync();
+    $("images").querySelector(`[data-id="${id}"] .remove`)?.focus();
+  });
+  $("listStatus").append(undo);
+}
+
+function showState() {
+  if (report && !state.drawing) {
+    report(state.failed ? "La pantalla no respondió. Revisá los cables." : "Listo, ya está en la pantalla.", state.failed);
+    report = null;
+  }
+  const ul = $("images"), old = new Map([...ul.children].map(li => [+li.dataset.id, li]));
+  state.images.forEach((id, i) => {
+    const li = old.get(id) || card(id);
+    old.delete(id);
+    if (ul.children[i] !== li) ul.insertBefore(li, ul.children[i] || null);
+    const on = id === state.shown, show = li.querySelector(".show");
+    li.classList.toggle("shown", on);
+    li.firstChild.setAttribute("aria-label", `Imagen ${i + 1}`);
+    show.textContent = on ? "En pantalla" : "Mostrar";
+    show.setAttribute("aria-label", `${show.textContent}, imagen ${i + 1}`);
+    show.setAttribute("aria-disabled", on || state.drawing);
+    li.querySelector(".remove").setAttribute("aria-label", `Quitar imagen ${i + 1}`);
+  });
+  for (const li of old.values()) li.remove();
+  $("none").hidden = state.images.length > 0;
+  $("listTitle").textContent = state.images.length ? `Lista (${state.images.length}, ${state.room === 1 ? "entra 1 más" : `entran ${state.room} más`})` : "Lista";
+  showSchedule();
+}
+
+// --- rotacion
+const every = $("every"), DAILY = /^(\d+) (\d+) \* \* \*$/;
+let seen = null;   // el cron que ya se reflejo en los controles, para no pisar lo que se esta editando
+function fields() { $("dayField").hidden = every.value !== "day"; $("cronField").hidden = every.value !== "custom"; }
+function showSchedule() {
+  const { cron, next, images } = state;
+  if (cron !== seen) {
+    seen = cron;
+    const daily = cron.match(DAILY);
+    if ([...every.options].some(o => o.value === cron)) every.value = cron;
+    else if (daily) { every.value = "day"; $("hour").value = `${daily[2].padStart(2, "0")}:${daily[1].padStart(2, "0")}`; }
+    else every.value = "custom";
+    $("cron").value = cron;
+    fields();
+  }
+  if ($("cron").getAttribute("aria-invalid") === "true") return;
+  const when = new Intl.DateTimeFormat("es", { weekday: "long", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  note(!cron ? "" : images.length < 2 ? "Guardá al menos 2 imágenes para que vayan rotando."
+    : next ? `Próximo cambio: ${when.format(next * 1000)}.` : "Esperando la hora de internet para empezar.");
+}
+function note(text, error) {
+  if ($("next").textContent !== text) $("next").textContent = text;
+  $("next").classList.toggle("error", !!error);
+  $("cron").setAttribute("aria-invalid", !!error);
+}
+async function setCron(cron) {
+  try {
+    state = await (await post("/schedule", new URLSearchParams({ cron, offset: -new Date().getTimezoneOffset() }))).json();
+    note("");
+    showState();
+  } catch (e) { note(e.message, true); }
+}
+function setDaily() {
+  const [h, m] = $("hour").value.split(":");
+  if (m) setCron(`${+m} ${+h} * * *`);
+}
+every.addEventListener("change", () => {
+  note("");
+  fields();
+  if (every.value === "day") setDaily();
+  else if (every.value === "custom") { $("cron").focus(); showSchedule(); }
+  else setCron(every.value);
+});
+$("hour").addEventListener("change", setDaily);
+$("schedule").addEventListener("submit", e => {
+  e.preventDefault();
+  if (every.value === "day") return setDaily();
+  if (every.value !== "custom") return;
+  const text = $("cron").value.trim().replace(/\s+/g, " ");
+  text ? setCron(text) : note("Escribí el cron, por ejemplo 0 9 * * 1-5.", true);
+});
+sync();
 </script>
 </body>
 </html>

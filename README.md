@@ -9,6 +9,7 @@ Web server en un ESP32-C3 SuperMini para mandar imágenes a una pantalla e-paper
 1. Copiá `include/config.example.h` como `include/config.h` y poné tu red y clave.
 2. `pio run -t upload`
 3. Entrá a http://eink.local (o a la IP que muestra la pantalla), elegí una imagen y enviala. Tarda unos 20 segundos en dibujarse.
+4. Con “Guardar en la lista” quedan en la placa (unas 40) y rotan solas: cada tantas horas, una vez por día o con un cron propio.
 
 ## Pinout
 
