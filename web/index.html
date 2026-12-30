@@ -39,7 +39,8 @@ body {
 }
 .screen { position: relative; width: min(400px, 72%); aspect-ratio: 4 / 3; background: var(--paper); color: var(--ink); }
 canvas { display: block; width: 100%; height: 100%; }
-canvas.pan { cursor: grab; touch-action: none; }
+canvas.loaded { touch-action: none; }
+canvas.pan { cursor: grab; }
 canvas.pan:active { cursor: grabbing; }
 canvas:focus-visible { outline-color: var(--text); outline-offset: 4px; }
 .empty { position: absolute; inset: 0; display: grid; place-content: center; padding: 1rem; text-align: center; cursor: pointer; }
@@ -58,6 +59,13 @@ legend, .lab { display: block; padding: 0; margin: 0 0 .375rem; font-size: .875r
 .seg label:has(:checked) { background: var(--raised); border-color: var(--control); font-weight: 600; }
 input[type=range] { display: block; width: 100%; height: 1.75rem; margin: 0; accent-color: var(--text); }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.centered output { display: inline-block; min-width: 2.5rem; text-align: right; font-variant-numeric: tabular-nums; }
+.centered .reset { font-size: inherit; padding-block: 0; }
+.centered:not(.changed) .reset { visibility: hidden; }
+.centered { position: relative; }
+/* marca del medio: asoma por detras de la barra */
+.centered::after { content: ""; position: absolute; left: calc(50% - 1px); bottom: .1875rem; width: 2px; height: 1.375rem; border-radius: 1px; background: var(--control); z-index: 0; pointer-events: none; }
+.centered input { position: relative; z-index: 1; }
 .check { display: flex; align-items: center; gap: .625rem; min-height: 2.75rem; cursor: pointer; }
 .check input { width: 1.125rem; height: 1.125rem; margin: 0; accent-color: var(--text); }
 .button {
@@ -101,7 +109,7 @@ h2 { margin: 0 0 1.25rem; font-size: 1.25rem; font-weight: 600; line-height: 1.2
 <body>
 <div class="case" id="case">
   <div class="screen">
-    <canvas id="view" width="400" height="300" role="img" aria-label="Vista previa de la pantalla"></canvas>
+    <canvas id="view" width="400" height="300" role="img" aria-label="Vista previa de la pantalla. Con las flechas se mueve; con más y menos se acerca y aleja."></canvas>
     <label class="empty" id="empty" for="file"><b>Elegí una imagen</b><span>o soltala o pegala acá</span></label>
   </div>
 </div>
@@ -116,6 +124,7 @@ h2 { margin: 0 0 1.25rem; font-size: 1.25rem; font-weight: 600; line-height: 1.2
           <label><input type="radio" name="fit" value="cover" checked>Llenar</label>
           <label><input type="radio" name="fit" value="contain">Entera</label>
         </div></fieldset>
+        <div><label class="lab row" for="zoom">Zoom <output id="zoomText" for="zoom">1×</output></label><input type="range" id="zoom" min="1" max="6" step="0.01" value="1"></div>
         <fieldset class="seg"><legend>Colores</legend><div>
           <label><input type="radio" name="colors" value="4" checked>4 colores</label>
           <label><input type="radio" name="colors" value="2">Blanco y negro</label>
@@ -124,8 +133,14 @@ h2 { margin: 0 0 1.25rem; font-size: 1.25rem; font-weight: 600; line-height: 1.2
           <label><input type="radio" name="mode" value="photo" checked>Foto</label>
           <label><input type="radio" name="mode" value="text">Texto</label>
         </div></fieldset>
-        <div><label class="lab" for="light">Brillo</label><input type="range" id="light" name="light" min="-100" max="100" value="0"></div>
-        <div><label class="lab" for="contrast">Contraste</label><input type="range" id="contrast" name="contrast" min="-100" max="100" value="0"></div>
+        <div class="centered">
+          <div class="lab row"><label for="light">Brillo</label><span><button type="button" class="link reset" data-for="light" aria-label="Restablecer brillo">Restablecer</button> <output for="light">0</output></span></div>
+          <input type="range" id="light" name="light" min="-100" max="100" step="5" value="0">
+        </div>
+        <div class="centered">
+          <div class="lab row"><label for="contrast">Contraste</label><span><button type="button" class="link reset" data-for="contrast" aria-label="Restablecer contraste">Restablecer</button> <output for="contrast">0</output></span></div>
+          <input type="range" id="contrast" name="contrast" min="-100" max="100" step="5" value="0">
+        </div>
         <div class="row">
           <label class="check"><input type="checkbox" name="invert">Invertir colores</label>
           <button type="button" class="button" id="rotate">Girar</button>
@@ -190,21 +205,26 @@ function reach(r, g, b) {
   return [s * (a * YEL.r + c * RED.r) + w, s * (a * YEL.g + c * RED.g) + w, s * (a * YEL.b + c * RED.b) + w];
 }
 
-let img = null, turns = 0, pos = { x: .5, y: .5 }, slack = { x: 0, y: 0 };
+let img = null, turns = 0, pos = { x: .5, y: .5 }, zoom = 1;
 
 function say(text, error) { $("status").textContent = text; $("status").classList.toggle("error", !!error); }
 
+// Tamaño y lugar de la imagen en la pantalla. pos: que parte se ve de lo que sobra, de 0 a 1; lo que no llega va centrado.
+function place() {
+  const side = turns % 2, iw = side ? img.naturalHeight : img.naturalWidth, ih = side ? img.naturalWidth : img.naturalHeight;
+  const s = zoom * Math[form.elements.fit.value === "cover" ? "max" : "min"](W / iw, H / ih), w = iw * s, h = ih * s;
+  const slack = { x: Math.max(0, w - W), y: Math.max(0, h - H) };
+  return { s, w, h, slack, x: (W - w) * (slack.x ? pos.x : .5), y: (H - h) * (slack.y ? pos.y : .5) };
+}
+
 function render() {
   if (!img) return;
-  const f = new FormData(form), cover = f.get("fit") === "cover";
-  const side = turns % 2, iw = side ? img.naturalHeight : img.naturalWidth, ih = side ? img.naturalWidth : img.naturalHeight;
-  const s = Math[cover ? "max" : "min"](W / iw, H / ih), w = iw * s, h = ih * s;
-  slack = { x: cover ? w - W : 0, y: cover ? h - H : 0 };
+  const f = new FormData(form), { s, w, h, slack, x: left, y: top } = place();
   view.classList.toggle("pan", slack.x > 1 || slack.y > 1);
   work.setTransform(1, 0, 0, 1, 0, 0);
   work.fillStyle = "#fff"; work.fillRect(0, 0, W, H);
   work.imageSmoothingQuality = "high";
-  work.translate((W - w) * (cover ? pos.x : .5) + w / 2, (H - h) * (cover ? pos.y : .5) + h / 2);
+  work.translate(left + w / 2, top + h / 2);
   work.rotate(turns * Math.PI / 2);
   const dw = img.naturalWidth * s, dh = img.naturalHeight * s;
   work.drawImage(img, -dw / 2, -dh / 2, dw, dh);
@@ -259,10 +279,12 @@ async function load(file) {
   catch { say("No se pudo abrir ese archivo. Probá con un JPG o PNG.", true); return; }
   finally { URL.revokeObjectURL(url); }
   img = next; turns = 0; pos = { x: .5, y: .5 };
+  setZoom(1);
+  view.classList.add("loaded");
   $("empty").hidden = true; $("options").disabled = false; $("pick").textContent = "Cambiar imagen";
   view.tabIndex = 0;
   update();
-  say("En “Llenar”, arrastrá la imagen para elegir qué parte se ve.");
+  say("Acercala con la rueda o con dos dedos, y arrastrala para elegir qué parte se ve.");
 }
 
 $("file").addEventListener("change", e => { load(e.target.files[0]); e.target.value = ""; });
@@ -271,25 +293,76 @@ addEventListener("dragover", e => { e.preventDefault(); $("case").classList.add(
 addEventListener("dragleave", e => { if (!e.relatedTarget) $("case").classList.remove("over"); });
 addEventListener("drop", e => { e.preventDefault(); $("case").classList.remove("over"); load(e.dataTransfer.files[0]); });
 form.addEventListener("input", update);
+for (const button of document.querySelectorAll(".reset")) {
+  const input = $(button.dataset.for), box = button.closest(".centered");
+  const show = () => {
+    box.querySelector("output").textContent = (input.value > 0 ? "+" : "") + input.value.replace("-", "−");
+    box.classList.toggle("changed", input.value !== "0");
+  };
+  const reset = () => { input.value = 0; show(); update(); };
+  input.addEventListener("input", show);
+  input.addEventListener("dblclick", reset);
+  button.addEventListener("click", () => { reset(); input.focus(); });
+  show();   // el navegador puede recordar el valor al recargar
+}
+for (const fit of form.elements.fit) fit.addEventListener("change", () => setZoom(1));
 $("rotate").addEventListener("click", () => { turns = (turns + 1) % 4; pos = { x: .5, y: .5 }; update(); });
 
+const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
 function pan(dx, dy) {
-  if (slack.x > 1) pos.x = Math.min(1, Math.max(0, pos.x - dx / slack.x));
-  if (slack.y > 1) pos.y = Math.min(1, Math.max(0, pos.y - dy / slack.y));
+  const { slack } = place();
+  if (slack.x > 1) pos.x = clamp(pos.x - dx / slack.x, 0, 1);
+  if (slack.y > 1) pos.y = clamp(pos.y - dy / slack.y, 0, 1);
   update();
 }
-let last = null;
-view.addEventListener("pointerdown", e => { view.setPointerCapture(e.pointerId); last = e; });
-view.addEventListener("pointermove", e => {
-  if (!last) return;
-  const k = W / view.clientWidth;
-  pan((e.clientX - last.clientX) * k, (e.clientY - last.clientY) * k);
-  last = e;
+// El punto (cx, cy) de la pantalla queda quieto: se acerca hacia donde esta el mouse o los dedos.
+function setZoom(value, cx = W / 2, cy = H / 2) {
+  const a = place();
+  zoom = clamp(value, 1, 6);
+  const b = place(), k = b.w / a.w;
+  if (b.slack.x) pos.x = clamp((cx - (cx - a.x) * k) / (W - b.w), 0, 1);
+  if (b.slack.y) pos.y = clamp((cy - (cy - a.y) * k) / (H - b.h), 0, 1);
+  $("zoom").value = zoom;
+  $("zoomText").textContent = `${zoom.toLocaleString("es", { maximumFractionDigits: 1 })}×`;
+  $("zoom").setAttribute("aria-valuetext", $("zoomText").textContent);
+  update();
+}
+$("zoom").addEventListener("input", () => setZoom(+$("zoom").value));
+
+function spot(e) {
+  const r = view.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
+}
+view.addEventListener("wheel", e => {
+  if (!img || (e.deltaY > 0 && zoom === 1 && !e.ctrlKey)) return;   // ya esta alejada del todo: que siga el scroll de la pagina
+  e.preventDefault();
+  const lines = e.deltaMode ? 33 : 1, p = spot(e);
+  setZoom(zoom * Math.exp(-clamp(e.deltaY * lines, -200, 200) * (e.ctrlKey ? .01 : .002)), p.x, p.y);
+}, { passive: false });
+
+const fingers = new Map();   // punteros apoyados: uno mueve, dos acercan
+const middle = () => { const [a, b = a] = fingers.values(); return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, gap: Math.hypot(a.x - b.x, a.y - b.y) }; };
+view.addEventListener("pointerdown", e => {
+  if (!img || e.button || fingers.size > 1) return;
+  view.setPointerCapture(e.pointerId);
+  fingers.set(e.pointerId, spot(e));
 });
-for (const t of ["pointerup", "pointercancel"]) view.addEventListener(t, () => { last = null; });
+view.addEventListener("pointermove", e => {
+  if (!fingers.has(e.pointerId)) return;
+  const a = middle();
+  fingers.set(e.pointerId, spot(e));
+  const b = middle();
+  pan(b.x - a.x, b.y - a.y);
+  if (a.gap && b.gap) setZoom(zoom * b.gap / a.gap, b.x, b.y);
+});
+for (const t of ["pointerup", "pointercancel"]) view.addEventListener(t, e => fingers.delete(e.pointerId));
 view.addEventListener("keydown", e => {
+  if (!img || e.ctrlKey || e.metaKey || e.altKey) return;
   const m = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }[e.key];
-  if (m && img) { e.preventDefault(); pan(...m); }
+  const k = { "+": 1.15, "=": 1.15, "-": 1 / 1.15 }[e.key];
+  if (!m && !k) return;
+  e.preventDefault();
+  m ? pan(...m) : setZoom(zoom * k);
 });
 
 async function api(path, options) {
