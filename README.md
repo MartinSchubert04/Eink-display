@@ -1,14 +1,14 @@
 # Eink display
 
-Web server en un ESP32-C3 SuperMini para mandar imágenes a una pantalla e-paper Waveshare de 4.2" (400 × 300, blanco y negro).
+Web server en un ESP32-C3 SuperMini para mandar imágenes a una pantalla e-paper Waveshare de 4.2" (G): 400 × 300, negro, blanco, amarillo y rojo.
 
 ![Render de la caja](docs/caja.png)
 
 ## Uso
 
 1. Copiá `include/config.example.h` como `include/config.h` y poné tu red y clave.
-2. `pio run -t upload` (si el módulo es V1: `pio run -e v1 -t upload`).
-3. Entrá a http://eink.local (o a la IP que muestra la pantalla), elegí una imagen y enviala.
+2. `pio run -t upload`
+3. Entrá a http://eink.local (o a la IP que muestra la pantalla), elegí una imagen y enviala. Tarda unos 20 segundos en dibujarse.
 
 ## Pinout
 

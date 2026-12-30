@@ -95,6 +95,10 @@ input[type=range] { display: block; width: 100%; height: 1.75rem; margin: 0; acc
           <label><input type="radio" name="fit" value="cover" checked>Llenar</label>
           <label><input type="radio" name="fit" value="contain">Entera</label>
         </div></fieldset>
+        <fieldset class="seg"><legend>Colores</legend><div>
+          <label><input type="radio" name="colors" value="4" checked>4 colores</label>
+          <label><input type="radio" name="colors" value="2">Blanco y negro</label>
+        </div></fieldset>
         <fieldset class="seg"><legend>Tipo de imagen</legend><div>
           <label><input type="radio" name="mode" value="photo" checked>Foto</label>
           <label><input type="radio" name="mode" value="text">Texto</label>
@@ -113,11 +117,30 @@ input[type=range] { display: block; width: 100%; height: 1.75rem; margin: 0; acc
 </main>
 
 <script>
-const W = 400, H = 300, INK = 28, PAPER = [235, 235, 231];
+const W = 400, H = 300;
+// negro, blanco, amarillo y rojo, en el orden del panel: con que se calcula y como se ve
+const INKS = [[0, 0, 0], [255, 255, 255], [240, 200, 0], [190, 30, 25]].map(([r, g, b]) => ({ r, g, b, ...ycc(r, g, b) }));
+const SHOWN = [[28, 28, 28], [235, 235, 231], [226, 180, 24], [176, 38, 30]];
+function ycc(r, g, b) { const y = .299 * r + .587 * g + .114 * b; return { y, cb: (b - y) * .564, cr: (r - y) * .713 }; }
 const $ = id => document.getElementById(id);
 const view = $("view"), out = view.getContext("2d"), form = $("form");
 const work = Object.assign(document.createElement("canvas"), { width: W, height: H }).getContext("2d", { willReadFrequently: true });
-const bits = new Uint8Array(W / 8 * H);           // 1 = blanco, el bit mas alto a la izquierda
+const bits = new Uint8Array(W / 4 * H);           // 2 bits por pixel, los mas altos a la izquierda
+// Lleva un color al mas parecido que se logra mezclando las 4 tintas, con el mismo brillo si se puede: el verde queda oliva, el azul gris.
+const YEL = INKS[2], RED = INKS[3], dot = (p, q) => p.cb * q.cb + p.cr * q.cr, DET = YEL.cb * RED.cr - YEL.cr * RED.cb;
+function reach(r, g, b) {
+  const p = ycc(r, g, b);
+  let a = (p.cb * RED.cr - p.cr * RED.cb) / DET, c = (YEL.cb * p.cr - YEL.cr * p.cb) / DET;   // cuanto amarillo y cuanto rojo
+  if (a < 0) { a = 0; c = Math.max(0, dot(p, RED) / dot(RED, RED)); }
+  else if (c < 0) { c = 0; a = Math.max(0, dot(p, YEL) / dot(YEL, YEL)); }
+  const y = a * YEL.y + c * RED.y, room = (a + c) * 255 - y;
+  // si ese color no llega a ese brillo se cede casi todo en brillo, asi lo vivo sigue vivo
+  const exact = Math.min(1, y > 0 ? p.y / y : 1, room > 0 ? (255 - p.y) / room : 1);
+  const s = Math.min(exact + (1 - exact) * .7, 1 / Math.max(1, a + c));
+  const w = Math.min(Math.max(0, p.y - s * y), (1 - s * (a + c)) * 255);   // el resto es blanco y negro
+  return [s * (a * YEL.r + c * RED.r) + w, s * (a * YEL.g + c * RED.g) + w, s * (a * YEL.b + c * RED.b) + w];
+}
+
 let img = null, turns = 0, pos = { x: .5, y: .5 }, slack = { x: 0, y: 0 };
 
 function say(text, error) { $("status").textContent = text; $("status").classList.toggle("error", !!error); }
@@ -137,28 +160,36 @@ function render() {
   const dw = img.naturalWidth * s, dh = img.naturalHeight * s;
   work.drawImage(img, -dw / 2, -dh / 2, dw, dh);
 
-  const px = work.getImageData(0, 0, W, H), d = px.data, g = new Float32Array(W * H);
+  const px = work.getImageData(0, 0, W, H), d = px.data, v = new Float32Array(W * H * 3);
   const light = +f.get("light"), c = +f.get("contrast") / 100, k = c < 0 ? 1 + c : 1 + 3 * c, inv = f.has("invert");
-  for (let i = 0; i < g.length; i++) {
-    const v = (.299 * d[4 * i] + .587 * d[4 * i + 1] + .114 * d[4 * i + 2] - 128) * k + 128 + light;
-    g[i] = Math.min(255, Math.max(0, inv ? 255 - v : v));
+  const count = +f.get("colors"), spread = f.get("mode") === "photo";
+  const fix = n => { n = Math.min(255, Math.max(0, (n - 128) * k + 128 + light)); return inv ? 255 - n : n; };
+  for (let i = 0; i < W * H; i++) {
+    let r = d[4 * i], g = d[4 * i + 1], b = d[4 * i + 2];
+    if (count === 2) r = g = b = ycc(r, g, b).y;
+    v.set(reach(fix(r), fix(g), fix(b)), 3 * i);
   }
-  // Floyd-Steinberg, alternando el sentido de cada fila; "Texto" corta en el medio y no reparte el error
-  const spread = f.get("mode") === "photo";
+  // Floyd-Steinberg, alternando el sentido de cada fila; "Texto" usa el color mas cercano y no reparte el error
+  const push = (i, er, eg, eb, w) => { v[3 * i] += er * w; v[3 * i + 1] += eg * w; v[3 * i + 2] += eb * w; };
   bits.fill(0);
   for (let y = 0; y < H; y++) {
     const dir = y % 2 ? -1 : 1;
     for (let n = 0, x = dir > 0 ? 0 : W - 1; n < W; n++, x += dir) {
-      const i = y * W + x, white = g[i] >= 128;
-      if (white) bits[i >> 3] |= 128 >> (i & 7);
-      for (let j = 0; j < 3; j++) d[4 * i + j] = white ? PAPER[j] : INK;
+      const i = y * W + x, r = v[3 * i], g = v[3 * i + 1], b = v[3 * i + 2], p = ycc(r, g, b);
+      let best = 0, min = Infinity;
+      for (let q = 0; q < count; q++) {   // el color pesa mas que el brillo: los grises no se tiñen
+        const t = INKS[q], e = (p.y - t.y) ** 2 + 3 * ((p.cb - t.cb) ** 2 + (p.cr - t.cr) ** 2);
+        if (e < min) { min = e; best = q; }
+      }
+      bits[i >> 2] |= best << (6 - (i & 3) * 2);
+      for (let j = 0; j < 3; j++) d[4 * i + j] = SHOWN[best][j];
       if (!spread) continue;
-      const e = (g[i] - (white ? 255 : 0)) / 16, ahead = n < W - 1, behind = n > 0;
-      if (ahead) g[i + dir] += e * 7;
+      const t = INKS[best], er = (r - t.r) / 16, eg = (g - t.g) / 16, eb = (b - t.b) / 16, ahead = n < W - 1, behind = n > 0;
+      if (ahead) push(i + dir, er, eg, eb, 7);
       if (y < H - 1) {
-        if (behind) g[i + W - dir] += e * 3;
-        g[i + W] += e * 5;
-        if (ahead) g[i + W + dir] += e;
+        if (behind) push(i + W - dir, er, eg, eb, 3);
+        push(i + W, er, eg, eb, 5);
+        if (ahead) push(i + W + dir, er, eg, eb, 1);
       }
     }
   }
@@ -220,11 +251,10 @@ form.addEventListener("submit", async e => {
   const body = new FormData();
   body.append("image", new Blob([bits]), "image.bin");
   sending = $("send").disabled = true;
-  say("Enviando. La pantalla parpadea unos segundos…");
+  say("Enviando. La pantalla parpadea y tarda unos 20 segundos…");
   try {
-    const r = await fetch("/image", { method: "POST", body, signal: AbortSignal.timeout(40000) });
-    if (!r.ok) throw 0;
-    say("Listo, ya está en la pantalla.");
+    const r = await fetch("/image", { method: "POST", body, signal: AbortSignal.timeout(60000) });
+    say(r.ok ? "Listo, ya está en la pantalla." : "Llegó la imagen, pero la pantalla no respondió. Revisá los cables.", !r.ok);
   } catch {
     say("No se pudo enviar. Fijate que la pantalla esté enchufada y en la misma red WiFi.", true);
   } finally {
