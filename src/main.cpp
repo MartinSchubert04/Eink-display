@@ -5,6 +5,7 @@
 #include <Fonts/FreeSansBold18pt7b.h>
 #include <LittleFS.h>
 #include <Preferences.h>
+#include <Sentinel.h>
 #include <WebServer.h>
 #include <WiFi.h>
 
@@ -13,11 +14,6 @@
 #include "cron.h"
 #include "epd.h"
 #include "gallery.h"
-
-#if !__has_include("config.h")
-#error "Falta include/config.h: copia config.example.h y pone tu red"
-#endif
-#include "config.h"
 
 constexpr char HOST[] = "eink";
 
@@ -70,6 +66,7 @@ bool draw(const String &path, uint32_t id) {
   drawing = true;
   const auto task = [](void *) {
     failed = !epd::show(image);
+    if (failed) sentinel::error("la pantalla no respondio");
     lastDraw = millis();
     drawing = false;
     vTaskDelete(nullptr);
@@ -82,6 +79,7 @@ bool draw(const String &path, uint32_t id) {
   if (id && position != id) prefs.putUInt("position", id);
   shown = id;
   if (id) position = id;
+  sentinel::info(id ? "dibujando la imagen %u" : "dibujando una imagen suelta", unsigned(id));
   return true;
 }
 
@@ -93,6 +91,11 @@ void rotate() {
   nextRun = 0;
   const uint32_t id = gallery::after(position);
   if (id && id != shown) draw(gallery::path(id), id);
+}
+
+void reportImages() {
+  const size_t used = gallery::ids().size();
+  sentinel::set("Imágenes", String(used) + " de " + (used + gallery::room()));
 }
 
 void reply(int code, const char *text) { server.send(code, "text/plain; charset=utf-8", text); }
@@ -157,6 +160,7 @@ void onAdd() {
     return reply(507, "No entran más imágenes. Quitá alguna de la lista.");
   }
   const uint32_t id = gallery::add(strtoul(server.arg("id").c_str(), nullptr, 10));
+  reportImages();
   if (id) server.send(201, "text/plain", String(id));
   else reply(500, "No se pudo guardar la imagen.");
 }
@@ -179,6 +183,7 @@ void showImage(uint32_t id) { replyDrawing(draw(gallery::path(id), id)); }
 
 void removeImage(uint32_t id) {
   if (!gallery::remove(id)) return reply(500, "No se pudo quitar la imagen.");
+  reportImages();
   if (shown == id) prefs.putUInt("shown", shown = 0);
   reply(200, "ok");
 }
@@ -208,45 +213,36 @@ void loadSettings() {
   if (!cron.parse(cronText.c_str())) cronText = "";
 }
 
-bool tryWiFi() {
-  WiFi.disconnect();
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  for (const uint32_t start = millis(); millis() - start < 20000; delay(100)) {
-    if (WiFi.status() == WL_CONNECTED) return true;
-  }
-  return false;
-}
-
 void connectWiFi() {
   // La antena del SuperMini anda mal a potencia maxima.
   WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t) { WiFi.setTxPower(WIFI_POWER_8_5dBm); }, ARDUINO_EVENT_WIFI_STA_START);
-  WiFi.persistent(false);
-  WiFi.setHostname(HOST);
-  WiFi.mode(WIFI_STA);
+  sentinel::allowUpdateWhen([] { return !drawing.load(); });
+  sentinel::begin(HOST);
 
-  // Los avisos salen solo con una red nueva; despues no se pisa la imagen.
-  const bool newNetwork = prefs.getString("ssid") != WIFI_SSID;
-
-  if (!tryWiFi()) {
-    if (newNetwork) showMessage("Sin WiFi", "No me pude conectar a", WIFI_SSID);
-    while (!tryWiFi()) {}
+  // Los avisos salen solo con una red nueva; despues no se pisa la imagen. Un firmware que
+  // compilo el server no trae la red: usa la que ya tiene guardada la placa.
+  const String known = prefs.getString("ssid");
+  if (!sentinel::waitWiFi(20000)) {
+    if (SENTINEL_WIFI_SSID[0] && known != SENTINEL_WIFI_SSID) showMessage("Sin WiFi", "No me pude conectar a", SENTINEL_WIFI_SSID);
+    while (!sentinel::waitWiFi(20000)) {}
   }
 
   configTime(0, 0, "pool.ntp.org");
   MDNS.begin(HOST);
   MDNS.addService("http", "tcp", 80);
   const String ip = "http://" + WiFi.localIP().toString();
-  Serial.println(ip);
-  if (newNetwork) {
+  sentinel::info("conectado: %s", ip.c_str());
+  if (known != WiFi.SSID()) {
     showMessage("Conectado", String("http://") + HOST + ".local", ip);
-    prefs.putString("ssid", WIFI_SSID);
+    prefs.putString("ssid", WiFi.SSID());
   }
 }
 
 void setup() {
   Serial.begin(115200);
   epd::begin();
-  if (!gallery::begin()) Serial.println("No se pudo abrir la memoria de imagenes");
+  if (!gallery::begin()) sentinel::error("no se pudo abrir la memoria de imagenes");
+  reportImages();
   loadSettings();
   connectWiFi();
 
@@ -263,7 +259,6 @@ void setup() {
 
 void loop() {
   rotate();
-  if (WiFi.status() != WL_CONNECTED) tryWiFi();
   server.handleClient();
   delay(2);
 }
